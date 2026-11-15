@@ -81,7 +81,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await clearSession()
         setStatus('unauthenticated')
       }
-    })()
+    })().catch((e) => {
+      // Beveiligde opslag bleef onleesbaar (zie lib/storage). Niet uitloggen en niets wissen: het inlogscherm
+      // tonen is beter dan eeuwig laden, en bij de volgende start is het token er gewoon weer.
+      Sentry.captureException(e)
+      if (!cancelled) setStatus('unauthenticated')
+    })
     return () => {
       cancelled = true
       setUnauthorizedHandler(null)
