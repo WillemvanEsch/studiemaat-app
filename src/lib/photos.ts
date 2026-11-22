@@ -9,6 +9,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 import * as ImagePicker from 'expo-image-picker'
 
 import { uploadPhoto } from '@/api'
+import { Sentry } from '@/lib/sentry'
 
 /**
  * `uri` is de originele foto (vaak 12 tot 48 megapixel) en wordt pas bij het uploaden verkleind.
@@ -35,22 +36,46 @@ async function withPreview(a: { uri: string; width: number; height: number }): P
   }
 }
 
-export async function takePhoto(): Promise<Photo | null | 'geen-toestemming'> {
+export async function takePhoto(): Promise<Photo | null | 'geen-toestemming' | 'mislukt'> {
   const perm = await ImagePicker.requestCameraPermissionsAsync()
   if (!perm.granted) return 'geen-toestemming'
-  const r = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.9 })
-  if (r.canceled || !r.assets[0]) return null
-  return withPreview(r.assets[0])
+  try {
+    const r = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.9 })
+    if (r.canceled || !r.assets[0]) return null
+    return withPreview(r.assets[0])
+  } catch (e) {
+    Sentry.captureException(e, { level: 'warning', tags: { onderdeel: 'foto-maken' } })
+    return 'mislukt'
+  }
 }
 
-export async function pickPhotos(max: number): Promise<Photo[]> {
-  const r = await ImagePicker.launchImageLibraryAsync({
-    mediaTypes: ['images'],
-    allowsMultipleSelection: true,
-    selectionLimit: max,
-    orderedSelection: true,
-    quality: 0.9,
-  })
+/**
+ * Foto's kiezen uit de fotobibliotheek.
+ *
+ * `quality: 1` is bewust: dan kopieert de kiezer het originele bestand (iOS: `loadFileRepresentation`).
+ * Met een lagere kwaliteit vraagt hij op iOS de ruwe HEIC-data op (`loadDataRepresentation`), en dat mislukt bij
+ * sommige foto's (vaak foto's die alleen in iCloud staan) met "Cannot load representation of type public.heic"
+ * (Sentry, 22 nov 2026). Lukt de kopie niet, dan probeert de kiezer zelf alsnog de oude manier. Verkleinen doen we
+ * toch zelf bij het uploaden, dus een hogere kwaliteit hier kost niets extra.
+ *
+ * Gaat het toch mis, dan gooit de kiezer één fout voor de hele selectie. Dan geven we 'mislukt' terug, zodat het
+ * scherm een uitleg kan tonen in plaats van stil niets te doen.
+ */
+export async function pickPhotos(max: number): Promise<Photo[] | 'mislukt'> {
+  let r: ImagePicker.ImagePickerResult
+  try {
+    r = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsMultipleSelection: true,
+      selectionLimit: max,
+      orderedSelection: true,
+      quality: 1,
+    })
+  } catch (e) {
+    // Als waarschuwing bewaren: de leerling krijgt een nette melding, maar we willen wel zien hoe vaak het gebeurt.
+    Sentry.captureException(e, { level: 'warning', tags: { onderdeel: 'foto-kiezen' } })
+    return 'mislukt'
+  }
   if (r.canceled) return []
   // Na elkaar, zodat er niet twintig grote foto's tegelijk in het geheugen staan.
   const photos: Photo[] = []

@@ -149,11 +149,26 @@ export default function NewLessonScreen() {
       ])
       return
     }
+    if (p === 'mislukt') {
+      Alert.alert('Foto maken lukte niet', 'Probeer het nog een keer. Lukt het niet, maak de foto dan met de camera-app en kies hem daarna met "Kies foto\'s".')
+      return
+    }
     if (p) setPhotos((ps) => [...ps, p].slice(0, MAX_PAGES))
   }
 
   async function addFromLibrary() {
     const picked = await pickPhotos(room)
+    if (picked === 'mislukt') {
+      // Meestal een foto die alleen in iCloud staat en niet kon worden opgehaald. De hele keuze is dan weg,
+      // dus uitleggen wat helpt.
+      Alert.alert(
+        'Een foto kon niet worden geladen',
+        Platform.OS === 'ios'
+          ? 'Staan je foto\'s in iCloud? Open ze eerst even in de Foto\'s-app zodat ze op je telefoon staan, en kies ze daarna opnieuw. Of kies minder foto\'s tegelijk.'
+          : 'Probeer het nog een keer, of kies minder foto\'s tegelijk.',
+      )
+      return
+    }
     if (picked.length) setPhotos((ps) => [...ps, ...picked].slice(0, MAX_PAGES))
   }
 
