@@ -177,6 +177,8 @@ export interface Lesson {
   id: number
   /** Met tegoed gekocht: blijft bruikbaar zonder abonnement (sinds 8 nov 2026). */
   unlocked?: boolean
+  /** Met een losse les gemaakt maar geen lesstof: het tegoed is teruggezet (sinds 6 dec 2026). */
+  creditReturned?: boolean
   title: string
   subject: string
   status: LessonStatus
