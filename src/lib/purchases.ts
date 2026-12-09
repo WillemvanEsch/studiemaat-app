@@ -98,15 +98,42 @@ const PENDING_TEXT =
 
 /** Loopt er nu een betaalscherm (requestPurchase)? Dan meldt buy() de afloop, niet purchaseErrorListener. */
 let buying = false
+/**
+ * Wanneer requestPurchase voor het laatst een fout gooide. Bij een mislukte aankoop geeft de winkel de fout twee keer:
+ * requestPurchase gooit hem, én purchaseErrorListener krijgt hem. Dat bericht van de listener komt soms pas nét ná het
+ * einde van buy() binnen, en dan meldden we dezelfde fout twee keer (Sentry, 9 dec 2026). Binnen een paar seconden na
+ * zo'n fout negeren we de listener. Alleen na een gegooide fout: op Android is requestPurchase al klaar zodra het
+ * betaalscherm open is, en dan komt de afloop (ook "geannuleerd") alleen via de listener.
+ */
+let requestFailedAt = 0
+const ECHO_MS = 3000
 
 const codeOf = (err: unknown) => String((err as { code?: unknown } | null)?.code ?? '')
+
+/**
+ * Een winkelfout netjes naar Sentry. De listener van expo-iap geeft een gewoon object ({ __typename, code, message }),
+ * geen Error; dan toont Sentry alleen "Object captured as exception with keys: __typename, code, message" (9 dec 2026).
+ * Daarom maken we er een echte Error van met code en melding in de titel, en groeperen we per code.
+ */
+function reportStoreError(err: unknown, code: string, bron: 'betaalscherm' | 'listener') {
+  const e = err as { message?: unknown; debugMessage?: unknown; productId?: unknown; responseCode?: unknown } | null
+  const message = typeof e?.message === 'string' && e.message ? e.message : 'onbekende fout'
+  const error = err instanceof Error ? err : new Error(message)
+  if (!(err instanceof Error)) error.name = 'WinkelFout'
+  error.message = `${code || 'onbekend'}: ${message}`
+  Sentry.captureException(error, {
+    tags: { area: 'iap', code: code || 'onbekend', bron },
+    extra: { debugMessage: e?.debugMessage, productId: e?.productId, responseCode: e?.responseCode },
+    fingerprint: ['iap', code || 'onbekend'],
+  })
+}
 
 /**
  * Een mislukte aankoop vertalen naar een melding die klopt. Vroeger was elke fout "Het betaalscherm kon niet worden
  * geopend", ook als het betaalscherm er wél was en het daarna misging (9 nov 2026: Apple gaf "Gateway Timeout" na de
  * bankcontrole van Rabobank). Bij twijfel controleren we daarna een paar keer of de aankoop toch is gelukt.
  */
-function failed(err: unknown) {
+function failed(err: unknown, bron: 'betaalscherm' | 'listener' = 'betaalscherm') {
   const code = codeOf(err)
   if (code === 'user-cancelled') return emit({ kind: 'cancelled' })
   // Apple: "in afwachting" = goedkeuring van de bank (3D Secure) of "Vraag om te kopen" nog niet rond.
@@ -123,7 +150,7 @@ function failed(err: unknown) {
       )
       .catch(() => emit({ kind: 'error', message: 'Je hebt dit al gekocht. Tik op "Aankopen herstellen".' }))
   }
-  Sentry.captureException(err, { tags: { area: 'iap', code: code || 'onbekend' } })
+  reportStoreError(err, code, bron)
   emit({
     kind: 'error',
     message:
@@ -192,8 +219,9 @@ export function startPurchases(setMe: (me: Me) => void) {
     }),
     purchaseErrorListener((err) => {
       // Tijdens buy() gooit requestPurchase dezelfde fout; die handelt buy() af (anders twee meldingen).
-      if (buying) return
-      failed(err)
+      // Ook vlak erna: het bericht van de listener kan nét later binnenkomen dan de fout van requestPurchase.
+      if (buying || Date.now() - requestFailedAt < ECHO_MS) return
+      failed(err, 'listener')
     }),
   ]
 }
@@ -262,6 +290,7 @@ async function request(run: () => Promise<unknown>) {
   try {
     await run()
   } catch (err) {
+    requestFailedAt = Date.now()
     failed(err)
   } finally {
     buying = false
