@@ -96,6 +96,11 @@ const PENDING_TEXT =
   'Je betaling wacht nog op goedkeuring (bijvoorbeeld van je bank of van een ouder). Zodra hij is goedgekeurd, zetten we hem ' +
   'vanzelf aan. Je hoeft niet opnieuw te kopen.'
 
+const BLOCKED_TEXT =
+  'Op deze iPhone staat kopen in apps uit, bijvoorbeeld via Schermtijd. Vraag degene die Schermtijd beheert (vaak een ' +
+  'ouder) om het aan te zetten: Instellingen → Schermtijd → Beperkingen voor inhoud en privacy → Aankopen in iTunes en ' +
+  'App Store → Aankopen in apps → Sta toe. Daarna kun je het hier opnieuw proberen.'
+
 /** Loopt er nu een betaalscherm (requestPurchase)? Dan meldt buy() de afloop, niet purchaseErrorListener. */
 let buying = false
 /**
@@ -140,6 +145,12 @@ function failed(err: unknown, bron: 'betaalscherm' | 'listener' = 'betaalscherm'
   if (code === 'deferred-payment' || code === 'pending') {
     emit({ kind: 'pending', message: PENDING_TEXT })
     return recheckSoon()
+  }
+  // iPhone waarop kopen uit staat (Schermtijd van een ouder, of een beheerde schooltelefoon): Apple laat dan geen
+  // betaalscherm zien. Geen storing, dus niet naar Sentry, maar wel uitleggen hoe het aan kan (Sentry, 9 dec 2026).
+  if (code === 'iap-not-available' && Platform.OS === 'ios') {
+    Sentry.addBreadcrumb({ category: 'iap', message: 'kopen staat uit op deze iPhone', level: 'info' })
+    return emit({ kind: 'error', message: BLOCKED_TEXT })
   }
   // Heb je hem al (bv. een eerdere poging die toch lukte)? Dan opnieuw melden aan de website.
   if (code === 'already-owned' || code === 'duplicate-purchase') {
